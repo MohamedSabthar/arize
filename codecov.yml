@@ -1,0 +1,5 @@
+fixes:
+  - "ballerinax/arize/*/::ballerina/"
+  
+ignore:
+  - "**/native"

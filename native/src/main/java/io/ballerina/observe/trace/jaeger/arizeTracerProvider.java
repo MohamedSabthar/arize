@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2018, WSO2 Inc. (http://www.wso2.org) All Rights Reserved.
+ *
+ * WSO2 Inc. licenses this file to you under the Apache License,
+ * Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package io.ballerina.observe.trace.arize;
+
+import io.ballerina.observe.trace.arize.sampler.RateLimitingSampler;
+import io.ballerina.runtime.api.values.BDecimal;
+import io.ballerina.runtime.api.values.BString;
+import io.ballerina.runtime.observability.tracer.spi.TracerProvider;
+import io.grpc.ManagedChannel;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelProvider;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.propagation.ContextPropagators;
+import io.opentelemetry.exporter.otlp.trace.OtlpGrpcSpanExporter;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
+import io.opentelemetry.sdk.trace.samplers.Sampler;
+
+import java.io.PrintStream;
+
+import static io.opentelemetry.semconv.ResourceAttributes.SERVICE_NAME;
+
+/**
+ * This is the arize tracing extension class for {@link TracerProvider}.
+ */
+public class arizeTracerProvider implements TracerProvider {
+    private static final String TRACER_NAME = "arize";
+    private static final PrintStream console = System.out;
+
+    static SdkTracerProviderBuilder tracerProviderBuilder;
+
+    @Override
+    public String getName() {
+        return TRACER_NAME;
+    }
+
+    @Override
+    public void init() {    // Do Nothing
+    }
+
+    public static void initializeConfigurations(BString agentHostname, int agentPort, BString samplerType,
+                                                BDecimal samplerParam, int reporterFlushInterval,
+                                                int reporterBufferSize) {
+
+        String projectName = "MY-Agent-Project";
+        Resource resource = Resource.getDefault()
+                .merge(Resource.create(Attributes.of(
+                        AttributeKey.stringKey("service.name"), projectName,
+                        AttributeKey.stringKey("service.version"), "1.0.0",
+                        // Phoenix/OpenInference expects this specific attribute for project name
+                        AttributeKey.stringKey("project.name"), projectName,
+                        // Additional project name variants for compatibility
+                        AttributeKey.stringKey("openinference.project.name"), projectName,
+                        AttributeKey.stringKey("arize.project.name"), projectName
+                )));
+
+        String reporterEndpoint = agentHostname + ":" + agentPort;
+
+        ManagedChannel arizeChannel = new NettyChannelProvider()
+                .builderForTarget(reporterEndpoint)
+                .usePlaintext()
+                .build();
+
+        OtlpGrpcSpanExporter exporter = OtlpGrpcSpanExporter.builder()
+                .setChannel(arizeChannel)
+                .build();
+
+        AiSpanProcessor spanProcessor = new AiSpanProcessor(exporter);
+
+        tracerProviderBuilder = SdkTracerProvider.builder()
+                .setResource(resource)
+                .addSpanProcessor(spanProcessor);
+        tracerProviderBuilder.setSampler(selectSampler(samplerType, samplerParam));
+        console.println("ballerina: started publishing traces to arize on " + reporterEndpoint);
+    }
+
+    private static Sampler selectSampler(BString samplerType, BDecimal samplerParam) {
+        switch (samplerType.getValue()) {
+            default:
+            case "const":
+                if (samplerParam.value().intValue() == 0) {
+                    return Sampler.alwaysOff();
+                } else {
+                    return Sampler.alwaysOn();
+                }
+            case "probabilistic":
+                return Sampler.traceIdRatioBased(samplerParam.value().doubleValue());
+            case RateLimitingSampler.TYPE:
+                return new RateLimitingSampler(samplerParam.value().intValue());
+        }
+    }
+
+    @Override
+    public Tracer getTracer(String serviceName) {
+
+        return tracerProviderBuilder
+                .build().get("arize");
+    }
+
+    @Override
+    public ContextPropagators getPropagators() {
+
+        return ContextPropagators.create(W3CTraceContextPropagator.getInstance());
+    }
+}

@@ -1,0 +1,9 @@
+version: '3.7'
+services:
+  arize_server:
+    image: arizetracing/opentelemetry-all-in-one:latest
+    container_name: arize-server
+    ports:
+      - 13133:13133
+      - 16686:16686
+      - 4317:4317

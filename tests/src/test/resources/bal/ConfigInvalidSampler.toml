@@ -1,0 +1,6 @@
+[ballerina.observe]
+tracingEnabled=true
+tracingProvider="arize"
+
+[ballerinax.arize]
+samplerType="invalid"

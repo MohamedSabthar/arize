@@ -1,0 +1,7 @@
+[ballerina.observe]
+tracingEnabled=true
+tracingProvider="arize"
+
+[ballerinax.arize]
+samplerType="ratelimiting"
+samplerParam=3.0
